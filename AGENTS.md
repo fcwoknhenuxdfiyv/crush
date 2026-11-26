@@ -83,6 +83,15 @@ internal/
   `shell.RegisterBuiltin` and gated by a `ConfigBuilder` on the context —
   they are no-ops during normal bash tool execution. See
   `internal/shellconfig/`.
+- **Agent files**: sub-agents with their own prompt and model are Markdown
+  files with YAML front matter in `.crush/agents/` (project) or
+  `~/.config/crush/agents/` (global), parsed in `internal/config/agents.go`
+  and launched through the `agent` tool (`internal/agent/agent_tool.go`).
+  They have no tool list of their own: at launch they take the tools of
+  the agent that launched them (`Agent.WithToolsOf`), so they follow its
+  mode, and hooks govern the rest. An agent pinned to `provider/model`
+  gets its own model build in `internal/agent/shared_models.go`. See
+  `docs/agents/README.md`.
 - **Persistence**: SQLite + sqlc. All queries live in `internal/db/sql/`,
   generated code in `internal/db/`. Migrations in `internal/db/migrations/`.
 - **Pub/sub**: `internal/pubsub` for decoupled communication between agent,
@@ -92,8 +101,9 @@ internal/
   independent of fantasy and agent — it takes inputs, runs commands,
   returns decisions. The `hookedTool` decorator in
   `internal/agent/hooked_tool.go` wraps tools at the coordinator level.
-  Hooks run before permission checks. See `HOOKS.md` for the user-facing
-  protocol.
+  Hooks run before permission checks. Sub-agent tools are wrapped the same
+  way, so tool hooks govern sub-agents too; turn hooks stay top-level only.
+  See `docs/hooks/README.md` for the user-facing protocol.
 - **CGO disabled**: builds with `CGO_ENABLED=0` and
   `GOEXPERIMENT=greenteagc`.
 

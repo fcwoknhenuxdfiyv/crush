@@ -165,6 +165,33 @@ hook add TurnEnd \
 Remember, hooks will run in parallel but resolve in config order. Last hook
 wins when rewriting input, but first deny wins when blocking.
 
+### Sub-agents
+
+Tool hooks run for the tool calls sub-agents make, exactly as they do for the
+top-level agent: the built-in search agent, `agentic_fetch`, and
+[agents you define](../agents/). A sub-agent has the tools of the agent that
+launched it, so hooks are what decides what it may do with them.
+
+Every tool hook is told who is calling:
+
+- `agent` (`$CRUSH_AGENT`) is the agent making the call: `coder`, `plan`,
+  `task`, `agentic_fetch`, or the name of an agent file. One script can hold a
+  rule set per agent.
+- `parent_session_id` (`$CRUSH_PARENT_SESSION_ID`) is the session that
+  launched the sub-agent. It is absent for the top-level agent, which is how a
+  script tells the two apart.
+- `session_id` is the sub-agent's own session, a new one for every launch.
+
+Anything a hook remembers per session should therefore be keyed on the parent
+session when there is one:
+
+```bash
+session=${CRUSH_PARENT_SESSION_ID:-$CRUSH_SESSION_ID}
+```
+
+A hook that halts inside a sub-agent ends the top-level turn as well. A deny
+only blocks the one call, and the sub-agent carries on.
+
 ## Events
 
 Crush supports 13 hook events. Event names are case-insensitive and accept
@@ -191,10 +218,11 @@ event name is a config error.
 `^(edit|write)$`, `^mcp_`). Omit it to match every tool. It is only accepted on
 the events that carry a tool name; configuring one elsewhere is a config error.
 
-**Scope**: tool and turn events only fire for the **top-level agent**.
-Sub-agents (the task tool, `agentic_fetch`, and friends) fire none of them,
+**Scope**: tool events (`PreToolUse`, `PostToolUse`, `PostToolUseFailure`)
+fire for every agent's tool calls, sub-agents included; see
+[Sub-agents](#sub-agents). Turn events only fire for the **top-level agent**,
 so a notification hook on `TurnEnd` speaks once per prompt rather than once
-per delegated turn. The outer sub-agent tool call itself _is_ hooked.
+per delegated turn.
 
 **Permission events** fire only when a prompt is actually shown. Calls that a
 `PreToolUse` hook allowed, that are on the allow-list, or that run in YOLO
@@ -357,6 +385,8 @@ The available environment variables are:
 | `CRUSH_EVENT`                | The hook event name (e.g. `PreToolUse`).       |
 | `CRUSH_TOOL_NAME`            | The tool being called (e.g. `bash`).           |
 | `CRUSH_SESSION_ID`           | Current session ID.                            |
+| `CRUSH_AGENT`                | `PreToolUse`, `PostToolUse`, `PostToolUseFailure`: the agent making the call. |
+| `CRUSH_PARENT_SESSION_ID`    | Inside a sub-agent: the session that launched it. |
 | `CRUSH_CWD`                  | Working directory.                             |
 | `CRUSH_PROJECT_DIR`          | Project root directory.                        |
 | `CLAUDE_PROJECT_DIR`         | Same as `CRUSH_PROJECT_DIR`, for scripts written for Claude Code. |
@@ -796,6 +826,15 @@ Present in every hook event:
 
   // string. The tool call ID.
   "tool_use_id": "call_01",
+
+  // string. PreToolUse, PostToolUse and PostToolUseFailure only. The agent
+  // making the call: "coder", "plan", "task", "agentic_fetch", or the name
+  // of an agent file.
+  "agent": "terraform",
+
+  // string. Only inside a sub-agent: the session that launched it.
+  // session_id is then the sub-agent's own session.
+  "parent_session_id": "313909e",
 }
 ```
 

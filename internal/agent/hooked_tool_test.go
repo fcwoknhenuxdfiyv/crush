@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"charm.land/fantasy"
+	"github.com/charmbracelet/crush/internal/agent/tools"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/hooks"
 	"github.com/charmbracelet/crush/internal/permission"
@@ -122,30 +123,62 @@ func TestWrapToolsWithHooks(t *testing.T) {
 	runner := newRunner(t, `exit 0`)
 	inputs := []fantasy.AgentTool{&fakeTool{name: "a"}, &fakeTool{name: "b"}}
 
-	t.Run("top-level agent wraps every tool", func(t *testing.T) {
+	t.Run("every tool is wrapped and names its agent", func(t *testing.T) {
 		t.Parallel()
-		out := wrapToolsWithHooks(inputs, runner, false)
+		out := wrapToolsWithHooks(inputs, runner, "terraform")
 		require.Len(t, out, len(inputs))
 		for i, tool := range out {
-			_, ok := tool.(*hookedTool)
+			hooked, ok := tool.(*hookedTool)
 			require.Truef(t, ok, "tool %d should be a *hookedTool", i)
+			require.Equal(t, "terraform", hooked.agent)
 		}
 	})
 
-	t.Run("sub-agent skips the wrap", func(t *testing.T) {
+	t.Run("nil runner skips the wrap", func(t *testing.T) {
 		t.Parallel()
-		out := wrapToolsWithHooks(inputs, runner, true)
-		require.Equal(t, inputs, out, "sub-agent tools should be returned unwrapped")
-		for _, tool := range out {
-			_, isHooked := tool.(*hookedTool)
-			require.False(t, isHooked, "sub-agent tool should not be wrapped")
+		require.Equal(t, inputs, wrapToolsWithHooks(inputs, nil, "coder"))
+	})
+}
+
+// Hooks run for a sub-agent's tool calls like for anyone else's, and are
+// told which agent is calling and which session launched it.
+func TestHookedTool_SubAgentCalls(t *testing.T) {
+	t.Parallel()
+
+	run := func(t *testing.T, command string, inSubAgent bool) (*fakeTool, fantasy.ToolResponse) {
+		t.Helper()
+		inner := &fakeTool{name: "bash", resp: fantasy.NewTextResponse("ok")}
+		tool := wrapToolsWithHooks([]fantasy.AgentTool{inner}, newRunner(t, command), "terraform")[0]
+
+		ctx := context.WithValue(t.Context(), tools.SessionIDContextKey, "child")
+		if inSubAgent {
+			ctx = withParentSession(ctx, "parent")
 		}
+		resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "call-1", Name: "bash", Input: `{"command":"ls"}`})
+		require.NoError(t, err)
+		return inner, resp
+	}
+
+	t.Run("a hook can block the call", func(t *testing.T) {
+		t.Parallel()
+		inner, resp := run(t, `echo "blocked" >&2; exit 2`, true)
+		require.False(t, inner.called, "the denied call must not reach the tool")
+		require.True(t, resp.IsError)
+		require.Contains(t, resp.Content, "blocked")
 	})
 
-	t.Run("nil runner skips the wrap for both agent kinds", func(t *testing.T) {
+	t.Run("the hook sees the agent and both sessions", func(t *testing.T) {
 		t.Parallel()
-		require.Equal(t, inputs, wrapToolsWithHooks(inputs, nil, false))
-		require.Equal(t, inputs, wrapToolsWithHooks(inputs, nil, true))
+		echo := `jq -c --arg env "$CRUSH_AGENT $CRUSH_SESSION_ID $CRUSH_PARENT_SESSION_ID" '{context: ([.agent, .session_id, .parent_session_id, $env] | join(" "))}'`
+		_, resp := run(t, echo, true)
+		require.Contains(t, resp.Content, "terraform child parent terraform child parent")
+	})
+
+	t.Run("the top-level agent reports no parent session", func(t *testing.T) {
+		t.Parallel()
+		echo := `jq -c --arg env "${CRUSH_PARENT_SESSION_ID:-none}" '{context: ("agent=" + .agent + " parent=" + (.parent_session_id // "none") + " env=" + $env)}'`
+		_, resp := run(t, echo, false)
+		require.Contains(t, resp.Content, "agent=terraform parent=none env=none")
 	})
 }
 

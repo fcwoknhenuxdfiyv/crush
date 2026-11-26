@@ -48,6 +48,7 @@ func buildCrushInfo(cfg *config.ConfigStore, lspManager *lsp.Manager, allSkills 
 	writeLSP(&b, lspManager, cfg)
 	writeMCP(&b, mcp.GetStates(), cfg)
 	writeSkills(&b, allSkills, activeSkills, skillTracker, cfg)
+	writeAgents(&b, cfg)
 	writeHooks(&b, cfg)
 	writePermissions(&b, cfg)
 	writeDisabledTools(&b, cfg)
@@ -291,6 +292,24 @@ func writeMCP(b *strings.Builder, states map[string]mcp.ClientInfo, cfg *config.
 			b.WriteString("\n")
 		}
 	}
+}
+
+// writeAgents lists the agents defined by agent files: the model each
+// one runs on and the file it came from.
+func writeAgents(b *strings.Builder, cfg *config.ConfigStore) {
+	agents := cfg.Config().CustomAgents()
+	if len(agents) == 0 {
+		return
+	}
+	b.WriteString("[agents]\n")
+	for _, a := range agents {
+		model := string(a.Model)
+		if a.SelectedModel != nil {
+			model = a.SelectedModel.Provider + "/" + a.SelectedModel.Model
+		}
+		fmt.Fprintf(b, "%s = model: %s, file: %s\n", a.ID, model, a.Path)
+	}
+	b.WriteString("\n")
 }
 
 func writeSkills(b *strings.Builder, allSkills []*skills.Skill, activeSkills []*skills.Skill, tracker *skills.Tracker, cfg *config.ConfigStore) {

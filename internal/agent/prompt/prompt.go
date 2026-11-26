@@ -27,6 +27,10 @@ type Prompt struct {
 	now        func() time.Time
 	platform   string
 	workingDir string
+	// agentPrompt is the instructions of an agent defined by an agent
+	// file. It reaches the template as data, so it is never parsed as a
+	// template itself.
+	agentPrompt string
 }
 
 type PromptDat struct {
@@ -41,6 +45,7 @@ type PromptDat struct {
 	ContextFiles       []ContextFile
 	GlobalContextFiles []ContextFile
 	AvailSkillXML      string
+	AgentPrompt        string
 }
 
 type ContextFile struct {
@@ -65,6 +70,14 @@ func WithPlatform(platform string) Option {
 func WithWorkingDir(workingDir string) Option {
 	return func(p *Prompt) {
 		p.workingDir = workingDir
+	}
+}
+
+// WithAgentPrompt sets the instructions of an agent defined by an agent
+// file, exposed to the template as AgentPrompt.
+func WithAgentPrompt(agentPrompt string) Option {
+	return func(p *Prompt) {
+		p.agentPrompt = agentPrompt
 	}
 }
 
@@ -215,6 +228,7 @@ func (p *Prompt) promptData(ctx context.Context, provider, model string, store *
 		Platform:      platform,
 		Date:          p.now().Format("1/2/2006"),
 		AvailSkillXML: availSkillXML,
+		AgentPrompt:   p.agentPrompt,
 	}
 	if isGit {
 		var err error

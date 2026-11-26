@@ -259,6 +259,8 @@ StopFailure), `last_assistant_message` (TurnEnd), `decision`
 | `CRUSH_EVENT`                | Event name (e.g. `PreToolUse`)                    |
 | `CRUSH_TOOL_NAME`            | Name of the tool being called                     |
 | `CRUSH_SESSION_ID`           | Current session ID                                |
+| `CRUSH_AGENT`                | Pre/PostToolUse: the agent making the call        |
+| `CRUSH_PARENT_SESSION_ID`    | Inside a sub-agent: the session that launched it  |
 | `CRUSH_CWD`                  | Current working directory                         |
 | `CRUSH_PROJECT_DIR`          | Project root directory                            |
 | `CLAUDE_PROJECT_DIR`         | Same value, for scripts written for Claude Code   |
@@ -329,6 +331,35 @@ user-invocable: true
   `project:skill-name`.
 - Add `disable-model-invocation: true` to keep a skill user-only (hidden from
   the model's available-skills list but still manually invocable).
+
+## Agents
+
+Sub-agents with their own instructions and model are defined by Markdown
+files, not by `crushrc`: `.crush/agents/<name>.md` in the project (or its git
+root), or `~/.config/crush/agents/<name>.md` for every project. The body is
+the agent's system prompt.
+
+```markdown
+---
+description: Use for Terraform provider and HCL work.
+model: copilot/gpt-6.1-sol        # provider/model, or large (default) or small
+reasoning_effort: high            # optional, provider/model only
+---
+
+You are a Terraform specialist.
+```
+
+- `description` is required; the main agent uses it to decide when to
+  delegate. `name` defaults to the file name.
+- The provider in `model` must be one that is configured, and the model one
+  it offers; otherwise the agent is not offered. `crush_info` lists the agents
+  that loaded under `[agents]`.
+- There is no `tools` or `mcp` field; any other field is ignored. An agent
+  gets the tools of the mode it is launched from: read-only from plan mode,
+  the main agent's tools otherwise, minus `agent`, `agentic_fetch` and
+  `question`.
+- To limit what an agent may do, add a hook and branch on `$CRUSH_AGENT`.
+  Tool hooks run for agents' tool calls automatically.
 
 ## Environment variables
 

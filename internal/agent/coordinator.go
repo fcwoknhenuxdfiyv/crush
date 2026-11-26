@@ -45,6 +45,7 @@ import (
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/skills"
 	"github.com/charmbracelet/crush/internal/usage"
+	"github.com/tidwall/gjson"
 	"golang.org/x/sync/errgroup"
 
 	"charm.land/fantasy/providers/anthropic"
@@ -812,29 +813,16 @@ func (c *coordinator) buildAgent(ctx context.Context, prompt *prompt.Prompt, age
 			return nil, err
 		}
 	}
-	models := c.mainModels
-	if isSubAgent {
-		models = c.subAgentModels
-	}
+	models := c.agentModels(agent, isSubAgent)
 	large := models().Large
+	if large.Model == nil {
+		if err := c.models.Get().pinnedErrs[agent.ID]; err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("agent %s: %w", agent.ID, errModelNotSelected)
+	}
 
-	largeProviderCfg, _ := c.cfg.Config().Providers.Get(large.ModelCfg.Provider)
-	result := NewSessionAgent(SessionAgentOptions{
-		Models:               models,
-		SystemPromptPrefix:   largeProviderCfg.SystemPromptPrefix,
-		SystemPrompt:         "",
-		IsSubAgent:           isSubAgent,
-		DisableAutoSummarize: c.cfg.Config().Options.DisableAutoSummarize,
-		IsYolo:               c.permissions.SkipRequests(),
-		Sessions:             c.sessions,
-		Messages:             c.messages,
-		Cfg:                  c.cfg,
-		Tools:                nil,
-		Notify:               c.notify,
-		RunComplete:          c.runComplete,
-		Hooks:                c.hookRunner,
-		Usage:                c.usage,
-	})
+	result := c.newSessionAgent(models, isSubAgent)
 
 	// The readiness goroutines below perform one-time setup — building the
 	// system prompt and the initial tool list — whose results the
@@ -869,10 +857,32 @@ func (c *coordinator) buildAgent(ctx context.Context, prompt *prompt.Prompt, age
 	return result, nil
 }
 
+// newSessionAgent creates an agent that sends its requests through models.
+// Its system prompt and tools are set by the caller.
+func (c *coordinator) newSessionAgent(models func() ModelSet, isSubAgent bool) SessionAgent {
+	providerCfg, _ := c.cfg.Config().Providers.Get(models().Large.ModelCfg.Provider)
+	return NewSessionAgent(SessionAgentOptions{
+		Models:               models,
+		SystemPromptPrefix:   providerCfg.SystemPromptPrefix,
+		SystemPrompt:         "",
+		IsSubAgent:           isSubAgent,
+		DisableAutoSummarize: c.cfg.Config().Options.DisableAutoSummarize,
+		IsYolo:               c.permissions.SkipRequests(),
+		Sessions:             c.sessions,
+		Messages:             c.messages,
+		Cfg:                  c.cfg,
+		Tools:                nil,
+		Notify:               c.notify,
+		RunComplete:          c.runComplete,
+		Hooks:                c.hookRunner,
+		Usage:                c.usage,
+	})
+}
+
 func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubAgent bool) ([]fantasy.AgentTool, error) {
 	var allTools []fantasy.AgentTool
 	if slices.Contains(agent.AllowedTools, AgentToolName) {
-		agentTool, err := c.agentTool(ctx)
+		agentTool, err := c.agentTool(ctx, agent)
 		if err != nil {
 			return nil, err
 		}
@@ -889,7 +899,11 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 
 	// Get the model name for the agent
 	modelID := ""
-	if modelCfg, ok := c.cfg.Config().Models[agent.Model]; ok {
+	modelCfg, ok := c.cfg.Config().Models[agent.Model]
+	if agent.SelectedModel != nil {
+		modelCfg, ok = *agent.SelectedModel, true
+	}
+	if ok {
 		if model := c.cfg.Config().GetModel(modelCfg.Provider, modelCfg.Model); model != nil {
 			modelID = model.ID
 		}
@@ -979,12 +993,10 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 		return strings.Compare(a.Info().Name, b.Info().Name)
 	})
 
-	// Wrap tools with hook interception for the top-level agent only.
-	// Sub-agents (the `agent` task tool, `agentic_fetch`, etc.) run
-	// without hook interception to avoid firing the user's hook N times
-	// per delegated turn. The top-level invocation of the sub-agent tool
-	// itself is still wrapped from the coder's side.
-	filteredTools = wrapToolsWithHooks(filteredTools, c.hookRunner, isSubAgent)
+	// Wrap tools with hook interception, for sub-agents as much as for
+	// the top-level agent: a sub-agent has its parent's tools, and hooks
+	// are what decides what it may do with them.
+	filteredTools = wrapToolsWithHooks(filteredTools, c.hookRunner, agent.ID)
 
 	return filteredTools, nil
 }
@@ -996,6 +1008,13 @@ func (c *coordinator) buildModel(ctx context.Context, slot config.SelectedModelT
 	if !ok {
 		return Model{}, fmt.Errorf("%s %w", slot, errModelNotSelected)
 	}
+	return c.buildSelectedModel(ctx, slot.String(), modelCfg, isSubAgent)
+}
+
+// buildSelectedModel builds one specific model from the live config. The
+// slot names what the model is for in errors: a model slot, or the model
+// an agent file pins.
+func (c *coordinator) buildSelectedModel(ctx context.Context, slot string, modelCfg config.SelectedModel, isSubAgent bool) (Model, error) {
 	providerCfg, ok := c.cfg.Config().Providers.Get(modelCfg.Provider)
 	if !ok {
 		return Model{}, fmt.Errorf("%s %w", slot, errModelProviderNotConfigured)
@@ -1664,6 +1683,16 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 		params.SessionSetup(session.ID)
 	}
 
+	// A non-interactive run approves every permission request of its own
+	// session up front, and nobody is there to answer a prompt raised by
+	// a sub-agent, so the sub-agent's session is approved the same way.
+	if !c.interactive && c.permissions != nil {
+		c.permissions.AutoApproveSession(session.ID)
+	}
+
+	// Hooks are told which session launched the sub-agent.
+	ctx = withParentSession(ctx, params.SessionID)
+
 	// Get model configuration
 	model := params.Agent.Model()
 	maxTokens := model.CatwalkCfg.DefaultMaxTokens
@@ -1711,11 +1740,38 @@ func (c *coordinator) runSubAgent(ctx context.Context, params subAgentParams) (f
 		)
 	}
 
+	// A hook that halted the sub-agent asked for the whole turn to end,
+	// so the halt is passed up instead of letting the caller carry on.
+	if reason, halted := subAgentHookHalt(result); halted {
+		resp := fantasy.NewTextErrorResponse("Turn halted by hook inside the sub-agent. Reason: " + reason)
+		resp.StopTurn = true
+		return resp, nil
+	}
+
 	output := subAgentOutput(result)
 	if output == "" {
 		return fantasy.NewTextErrorResponse("Sub-agent completed but produced no text output."), nil
 	}
 	return fantasy.NewTextResponse(output), nil
+}
+
+// subAgentHookHalt reports whether a hook halted the sub-agent's turn,
+// and the reason the hook gave.
+func subAgentHookHalt(result *fantasy.AgentResult) (string, bool) {
+	if result == nil {
+		return "", false
+	}
+	for _, step := range result.Steps {
+		for _, tr := range step.Content.ToolResults() {
+			if !tr.StopTurn {
+				continue
+			}
+			if hook := gjson.Get(tr.ClientMetadata, "hook"); hook.Get("halt").Bool() {
+				return hook.Get("reason").String(), true
+			}
+		}
+	}
+	return "", false
 }
 
 func subAgentOutput(result *fantasy.AgentResult) string {

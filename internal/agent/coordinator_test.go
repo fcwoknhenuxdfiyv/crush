@@ -113,6 +113,52 @@ func TestRunSubAgent(t *testing.T) {
 	const providerID = "test-provider"
 	providerCfg := config.ProviderConfig{ID: providerID}
 
+	t.Run("a hook halt inside the sub-agent ends the caller's turn", func(t *testing.T) {
+		env := testEnv(t)
+		coord := newTestCoordinator(t, env, providerID, providerCfg)
+
+		parentSession, err := env.sessions.Create(t.Context(), "Parent")
+		require.NoError(t, err)
+
+		toolResult := func(stopTurn bool, metadata string) *fantasy.AgentResult {
+			result := agentResultWithText("partial work")
+			result.Steps = []fantasy.StepResult{{Response: fantasy.Response{Content: fantasy.ResponseContent{
+				fantasy.ToolResultContent{ToolCallID: "inner", ToolName: "bash", StopTurn: stopTurn, ClientMetadata: metadata},
+			}}}}
+			return result
+		}
+		run := func(result *fantasy.AgentResult, toolCallID string) fantasy.ToolResponse {
+			agent := newMockAgent(providerID, 4096, func(context.Context, SessionAgentCall) (*fantasy.AgentResult, error) {
+				return result, nil
+			})
+			resp, err := coord.runSubAgent(t.Context(), subAgentParams{
+				Agent:          agent,
+				SessionID:      parentSession.ID,
+				AgentMessageID: "msg-halt",
+				ToolCallID:     toolCallID,
+				Prompt:         "do something",
+				SessionTitle:   "Test Session",
+			})
+			require.NoError(t, err)
+			return resp
+		}
+
+		halted := run(toolResult(true, `{"hook":{"halt":true,"reason":"secrets detected"}}`), "call-halt")
+		assert.True(t, halted.StopTurn)
+		assert.True(t, halted.IsError)
+		assert.Contains(t, halted.Content, "secrets detected")
+
+		// A hook that only denied one call, and a turn stopped by
+		// something other than a hook, both leave the caller running.
+		denied := run(toolResult(false, `{"hook":{"decision":"deny","reason":"no"}}`), "call-deny")
+		assert.False(t, denied.StopTurn)
+		assert.Equal(t, "partial work", denied.Content)
+
+		stopped := run(toolResult(true, ""), "call-stop")
+		assert.False(t, stopped.StopTurn)
+		assert.Equal(t, "partial work", stopped.Content)
+	})
+
 	t.Run("happy path", func(t *testing.T) {
 		env := testEnv(t)
 		coord := newTestCoordinator(t, env, providerID, providerCfg)

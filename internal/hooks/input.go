@@ -26,6 +26,8 @@ type Payload struct {
 	Event                string          `json:"event"`
 	HookEventName        string          `json:"hook_event_name"`
 	SessionID            string          `json:"session_id"`
+	ParentSessionID      string          `json:"parent_session_id,omitempty"`
+	Agent                string          `json:"agent,omitempty"`
 	CWD                  string          `json:"cwd"`
 	ToolName             string          `json:"tool_name,omitempty"`
 	ToolInput            json.RawMessage `json:"tool_input,omitempty"`
@@ -45,6 +47,8 @@ func BuildPayload(ev Event, cwd string) []byte {
 		Event:                ev.Name,
 		HookEventName:        ev.Name,
 		SessionID:            ev.SessionID,
+		ParentSessionID:      ev.ParentSessionID,
+		Agent:                ev.Agent,
 		CWD:                  cwd,
 		ToolResponse:         ev.ToolResponse,
 		Error:                ev.Error,
@@ -71,7 +75,8 @@ func BuildPayload(ev Event, cwd string) []byte {
 
 // BuildEnv constructs the environment variable slice for a hook command.
 // It includes all current process env vars plus hook-specific ones. The
-// tool variables are only set for events that carry a tool call.
+// tool variables are only set for events that carry a tool call, and the
+// agent and parent session variables only when the event has them.
 // CLAUDE_PROJECT_DIR mirrors CRUSH_PROJECT_DIR so hook scripts written
 // for Claude Code can locate themselves.
 func BuildEnv(ev Event, cwd, projectDir string) []string {
@@ -85,6 +90,12 @@ func BuildEnv(ev Event, cwd, projectDir string) []string {
 		fmt.Sprintf("CRUSH_PROJECT_DIR=%s", projectDir),
 		fmt.Sprintf("CLAUDE_PROJECT_DIR=%s", projectDir),
 	)
+	if ev.Agent != "" {
+		env = append(env, fmt.Sprintf("CRUSH_AGENT=%s", ev.Agent))
+	}
+	if ev.ParentSessionID != "" {
+		env = append(env, fmt.Sprintf("CRUSH_PARENT_SESSION_ID=%s", ev.ParentSessionID))
+	}
 	if ev.Tool == nil {
 		return env
 	}

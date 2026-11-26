@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/tree"
 	"github.com/charmbracelet/crush/internal/agent"
+	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/ui/styles"
 )
@@ -156,8 +157,13 @@ func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts 
 		return header
 	}
 
-	// Build the task tag and prompt.
-	taskTag := sty.Tool.AgentTaskTag.Render("Task")
+	// Build the task tag and prompt. An agent defined by an agent file
+	// is tagged with its name, the built-in task agent with "Task".
+	agentName := strings.TrimSpace(params.Agent)
+	if agentName == "" || agentName == config.AgentTask {
+		agentName = "Task"
+	}
+	taskTag := sty.Tool.AgentTaskTag.Render(agentName)
 	taskTagWidth := lipgloss.Width(taskTag)
 
 	// Calculate remaining width for prompt.

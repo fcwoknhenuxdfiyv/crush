@@ -275,6 +275,37 @@ func TestBuildPayload(t *testing.T) {
 	})
 }
 
+func TestBuildPayloadAndEnvForSubAgent(t *testing.T) {
+	t.Parallel()
+
+	ev := Event{
+		Name:            EventPreToolUse,
+		SessionID:       "child",
+		ParentSessionID: "parent",
+		Agent:           "terraform",
+		Tool:            &ToolCall{Name: "bash", Input: `{}`},
+	}
+	s := string(BuildPayload(ev, "/work"))
+	require.Contains(t, s, `"session_id":"child"`)
+	require.Contains(t, s, `"parent_session_id":"parent"`)
+	require.Contains(t, s, `"agent":"terraform"`)
+
+	env := BuildEnv(ev, "/work", "/project")
+	require.Contains(t, env, "CRUSH_AGENT=terraform")
+	require.Contains(t, env, "CRUSH_PARENT_SESSION_ID=parent")
+
+	// An event that names neither sends neither, so a script can tell a
+	// sub-agent call by the parent session being present.
+	plain := Event{Name: EventSessionStart, SessionID: "sess"}
+	s = string(BuildPayload(plain, "/work"))
+	require.NotContains(t, s, `"parent_session_id"`)
+	require.NotContains(t, s, `"agent"`)
+	for _, kv := range BuildEnv(plain, "/work", "/project") {
+		require.False(t, strings.HasPrefix(kv, "CRUSH_AGENT="), kv)
+		require.False(t, strings.HasPrefix(kv, "CRUSH_PARENT_SESSION_ID="), kv)
+	}
+}
+
 func TestRunnerExitCode0Allow(t *testing.T) {
 	t.Parallel()
 	hookCfg := HookConfig{

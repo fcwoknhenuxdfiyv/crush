@@ -18,6 +18,9 @@ import (
 type hookedTool struct {
 	inner  fantasy.AgentTool
 	runner *hooks.Runner
+	// agent names the agent the tool belongs to; it is reported to the
+	// hooks so they can hold a rule set per agent.
+	agent string
 }
 
 func newHookedTool(inner fantasy.AgentTool, runner *hooks.Runner) *hookedTool {
@@ -25,18 +28,33 @@ func newHookedTool(inner fantasy.AgentTool, runner *hooks.Runner) *hookedTool {
 }
 
 // wrapToolsWithHooks returns a tool slice with each entry wrapped in a
-// hookedTool. Returns the original slice unchanged when runner is nil or
-// when isSubAgent is true — sub-agents never fire hooks, the top-level
-// invocation of the sub-agent tool itself is wrapped on the caller's side.
-func wrapToolsWithHooks(tools []fantasy.AgentTool, runner *hooks.Runner, isSubAgent bool) []fantasy.AgentTool {
-	if runner == nil || isSubAgent {
+// hookedTool that reports agentName as the calling agent. Returns the
+// original slice unchanged when runner is nil. Sub-agent tools are
+// wrapped like the top-level agent's: hooks are what governs a sub-agent.
+func wrapToolsWithHooks(tools []fantasy.AgentTool, runner *hooks.Runner, agentName string) []fantasy.AgentTool {
+	if runner == nil {
 		return tools
 	}
 	out := make([]fantasy.AgentTool, len(tools))
 	for i, tool := range tools {
-		out[i] = newHookedTool(tool, runner)
+		hooked := newHookedTool(tool, runner)
+		hooked.agent = agentName
+		out[i] = hooked
 	}
 	return out
+}
+
+// parentSessionKey carries the session that launched a sub-agent through
+// the sub-agent's run, so its hooks can be told about it.
+type parentSessionKey struct{}
+
+func withParentSession(ctx context.Context, sessionID string) context.Context {
+	return context.WithValue(ctx, parentSessionKey{}, sessionID)
+}
+
+func parentSessionFromContext(ctx context.Context) string {
+	sessionID, _ := ctx.Value(parentSessionKey{}).(string)
+	return sessionID
 }
 
 func (h *hookedTool) Info() fantasy.ToolInfo {
@@ -53,9 +71,11 @@ func (h *hookedTool) SetProviderOptions(opts fantasy.ProviderOptions) {
 
 func (h *hookedTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	ev := hooks.Event{
-		Name:      hooks.EventPreToolUse,
-		SessionID: tools.GetSessionFromContext(ctx),
-		Tool:      &hooks.ToolCall{ID: call.ID, Name: call.Name, Input: call.Input},
+		Name:            hooks.EventPreToolUse,
+		SessionID:       tools.GetSessionFromContext(ctx),
+		ParentSessionID: parentSessionFromContext(ctx),
+		Agent:           h.agent,
+		Tool:            &hooks.ToolCall{ID: call.ID, Name: call.Name, Input: call.Input},
 	}
 
 	pre := h.runner.Run(ctx, ev)

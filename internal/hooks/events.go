@@ -89,6 +89,13 @@ func EventHasTool(name string) bool {
 type Event struct {
 	Name      string
 	SessionID string
+	// Agent is the name of the agent the event belongs to: a built-in
+	// one ("coder", "plan", "task") or one defined by an agent file.
+	// Empty when the event is not tied to one agent.
+	Agent string
+	// ParentSessionID is the session that launched the sub-agent the
+	// event belongs to. Empty for the top-level agent.
+	ParentSessionID string
 
 	// Tool is the call a tool event is about; nil for lifecycle events.
 	Tool *ToolCall

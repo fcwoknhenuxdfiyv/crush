@@ -31,6 +31,29 @@ func TestCrushInfo_MinimalConfig(t *testing.T) {
 	require.NotContains(t, output, "[tools]")
 }
 
+func TestCrushInfo_Agents(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.NewTestStore(&config.Config{
+		Providers: csync.NewMap[string, config.ProviderConfig](),
+		Agents: map[string]config.Agent{
+			config.AgentCoder: {ID: config.AgentCoder, Model: config.SelectedModelTypeLarge},
+			"terraform": {
+				ID:            "terraform",
+				Model:         config.SelectedModelTypeLarge,
+				SelectedModel: &config.SelectedModel{Provider: "copilot", Model: "gpt-6.1-sol"},
+				Path:          "/project/.crush/agents/terraform.md",
+			},
+			"quick": {ID: "quick", Model: config.SelectedModelTypeSmall, Path: "/project/.crush/agents/quick.md"},
+		},
+	})
+	output := buildCrushInfo(cfg, nil, nil, nil, nil)
+	require.Contains(t, output, "[agents]\n")
+	require.Contains(t, output, "terraform = model: copilot/gpt-6.1-sol, file: /project/.crush/agents/terraform.md\n")
+	require.Contains(t, output, "quick = model: small,")
+	require.NotContains(t, output, "coder =", "built-in agents are not listed")
+}
+
 func TestCrushInfo_ConfigFiles(t *testing.T) {
 	t.Parallel()
 

@@ -78,77 +78,32 @@ envelopes keep working unchanged. No version bump required.
   (`{"path": "...", "reason": "..."}`) would allow that but complicates the
   schema. Defer until there's a real user need.
 
-## Sub-agent opt-in
+## Hooks inside sub-agents
 
-**Status:** not implemented.
+**Status:** implemented, without an opt-in. Tool hooks run for sub-agent tool
+calls by default. See [Sub-agents](./README.md#sub-agents).
 
-### Background
+The original sketch was a per-hook `include_sub_agents` flag, on the reasoning
+that a delegated turn should not fire the user's hooks N times. That stopped
+holding once sub-agents could be given the launching agent's tools: a hook
+that skipped sub-agents would let them walk around the policy it enforces.
 
-Today hooks fire **only** on the top-level agent's tool calls. Sub-agents
-(`agent` task tool, `agentic_fetch`, future delegated loops) run without hook
-interception so a single delegated turn doesn't trigger the user's hook N times.
-
-The outer sub-agent tool call itself is hooked, so blanket policy like "never
-spawn sub-agents" or "rewrite prompts sent to the task agent" still works from
-the coder's side. The sub-agent's inner loop is the part that's exempt.
-
-### Why users might want the escape hatch
-
-- Audit logging of every tool call, including delegated ones.
-- Redaction hooks that want to apply uniformly regardless of who called the
-  tool.
-- Policy that cares about the _tool_ not the _caller_: "never fetch from this
-  domain, even in `agentic_fetch`."
-
-Until someone actually asks, don't ship this. YAGNI.
-
-### Proposed shape
-
-Additive, per-hook. Zero-value matches current default (skip sub-agents):
-
-```jsonc
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "^bash$",
-        "command": "./hooks/audit.sh",
-        "include_sub_agents": true, // default false
-      },
-    ],
-  },
-}
-```
-
-Implementation changes where `wrapToolsWithHooks` decides to skip. Instead of a
-single `isSubAgent` bailout, the runner filters per-hook matches by the hook's
-`include_sub_agents` flag. Hooks that opt in get wrapped into sub-agent tool
-slices too; everything else stays skipped.
-
-### Backwards Compatibility
-
-Purely additive. Hooks that don't set `include_sub_agents` get the default
-(`false` = skip sub-agents). No wire format change, no version bump. The initial
-transition from "hooks fire everywhere" to "hooks skip sub-agents by default"
-was a one-time behavior change; adding the opt-in is pure addition.
-
-### Side benefit: payload awareness
-
-Extend the stdin payload with `"is_sub_agent": true|false` so hook scripts that
-opt in can branch on caller type ("audit top-level and sub-agent calls
-differently"). Also purely additive — hooks that don't read the field are
-unaffected.
+The payload carries `agent` (who is calling) and `parent_session_id` (present
+only inside a sub-agent) rather than an `is_sub_agent` boolean. They answer the
+same question and also let a hook hold a rule set per agent and key session
+state on the session the user is in.
 
 ### Open questions
 
-- Per-hook flag (above) vs a global `hooks.include_sub_agents` default? A global
-  toggle is simpler but coarse-grained; per-hook is more flexible and
-  composable. Start per-hook; a global default can be layered on later with
-  explicit precedence ("per-hook overrides global").
-- Does an opt-in hook see hooks from _nested_ sub-agents too (a sub-agent that
-  itself calls a sub-agent)? Probably yes — once you've opted in you want the
-  full tree. But call it out explicitly in docs so users aren't surprised by N²
-  explosions on pathological configs.
+- An opt-out for hooks that are expensive or noisy when run per sub-agent
+  call. A script can already return early when `CRUSH_PARENT_SESSION_ID` is
+  set, so nothing was added.
+- Turn events (`TurnStart`, `TurnEnd`, ...) still never fire for sub-agents.
+  Nobody has asked for it, and it would break the "once per prompt" guarantee
+  notification hooks rely on.
+- Sub-agents cannot launch sub-agents today, so nesting is not a concern yet.
+  If that changes, `parent_session_id` should stay the immediate parent and a
+  `root_session_id` should be added rather than changing its meaning.
 
 ## `UserPromptSubmit` event
 

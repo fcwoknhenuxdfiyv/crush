@@ -170,10 +170,10 @@ func (c *coordinator) agenticFetchTool(_ context.Context, client *http.Client) (
 				tools.NewViewTool(c.lspManager, c.permissions, c.filetracker, nil, tmpDir),
 			}
 
-			// Sub-agent tools run without hook interception. The top-level
-			// `agentic_fetch` call itself is already wrapped from the coder's
-			// side; firing hooks again for every inner tool call would run
-			// the user's hooks N times per delegated turn.
+			// The sub-agent's tool calls are hooked like any other
+			// agent's, on top of the `agentic_fetch` call itself, which is
+			// wrapped from the coder's side.
+			fetchTools = wrapToolsWithHooks(fetchTools, c.hookRunner, tools.AgenticFetchToolName)
 
 			agent := NewSessionAgent(SessionAgentOptions{
 				Models:               c.smallOnlyModels,

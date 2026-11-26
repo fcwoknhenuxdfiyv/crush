@@ -1434,6 +1434,9 @@ func (t *baseToolMessageItem) formatParametersForCopy() string {
 	case agent.AgentToolName:
 		var params agent.AgentParams
 		if json.Unmarshal([]byte(t.toolCall.Input), &params) == nil {
+			if params.Agent != "" {
+				return fmt.Sprintf("**Agent:** %s\n\n**Task:**\n%s", params.Agent, params.Prompt)
+			}
 			return fmt.Sprintf("**Task:**\n%s", params.Prompt)
 		}
 	}

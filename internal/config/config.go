@@ -777,6 +777,17 @@ type Agent struct {
 
 	Model SelectedModelType `json:"model" jsonschema:"required,description=The model type to use for this agent,enum=large,enum=small,default=large"`
 
+	// SelectedModel pins the agent to one specific model. Nil means the
+	// agent runs on whichever model is selected for the Model slot.
+	SelectedModel *SelectedModel `json:"selected_model,omitempty"`
+
+	// Prompt is the system prompt of an agent loaded from an agent file.
+	Prompt string `json:"prompt,omitempty"`
+
+	// Path is the agent file the agent was loaded from. Empty for the
+	// built-in agents.
+	Path string `json:"path,omitempty"`
+
 	// The available tools for the agent
 	//  if this is nil, all tools are available
 	AllowedTools []string `json:"allowed_tools,omitempty"`

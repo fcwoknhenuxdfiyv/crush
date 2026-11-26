@@ -7,9 +7,9 @@ description: Use when the user wants to add, write, debug, or configure a Crush 
 
 Hooks are user-defined commands in `crush.json` that fire at specific points
 during execution, giving deterministic control over tool behavior. They run
-**before** permission checks and **only on the top-level agent's** tool calls —
-sub-agent calls (task tool, agentic_fetch, etc.) are not intercepted, though
-the sub-agent tool call itself is.
+**before** permission checks, on every agent's tool calls: the top-level
+agent's and those made inside sub-agents (the `agent` tool, agentic_fetch,
+etc.). See [Sub-agents](#sub-agents).
 
 For the full reference, see `docs/hooks/README.md`. This skill covers what you
 need to author correct hooks.
@@ -29,9 +29,9 @@ reject `matcher`.
 Only `PreToolUse` (allow/deny/halt/rewrite/context), `PostToolUse`
 (halt/replace output/context/feedback), `PostToolUseFailure`
 (halt/context), and `PreCompact` (block) honor output. The rest are
-observe-only. Turn and tool events fire only for the top-level agent, never
-for sub-agents (`agentic_fetch`, the task tool), so a `TurnEnd` hook runs
-once per user prompt.
+observe-only. Turn events fire only for the top-level agent, never for
+sub-agents (`agentic_fetch`, the `agent` tool), so a `TurnEnd` hook runs once
+per user prompt. Tool events fire for sub-agents too.
 
 Per-event payload extras: `PostToolUse` has `tool_response` (the output
 string), `PostToolUseFailure` and `StopFailure` have `error`, `TurnEnd` has
@@ -58,8 +58,34 @@ Claude Code usually work unchanged.
 }
 ```
 
+In `crushrc` the same hook is one line:
+
+```bash
+hook add PreToolUse --matcher '^bash$' --command ./hooks/my-hook.sh --timeout 10
+```
+
 Project-level hooks take precedence over global. Matching hooks are deduped by
 `command`, run in parallel, and aggregated in **config order** (not finish order).
+
+## Sub-agents
+
+Tool hooks (`PreToolUse`, `PostToolUse`, `PostToolUseFailure`) also run for
+tool calls made inside sub-agents: the built-in `task` agent, `agentic_fetch`,
+and agents defined by agent files in `.crush/agents/`. Agent files cannot
+restrict tools, and a sub-agent has the tools of the agent that launched it,
+so a hook is the way to limit what a given agent may do. Things to get right:
+
+- `agent` / `$CRUSH_AGENT` names the caller (`coder`, `plan`, `task`,
+  `agentic_fetch`, or an agent file's name). Branch on it to give each agent
+  its own rules, e.g. deny `^(bash|edit|multiedit|write)$` for an agent that
+  must stay read-only.
+- Inside a sub-agent `session_id` is the sub-agent's own child session, new
+  on every launch. `parent_session_id` / `$CRUSH_PARENT_SESSION_ID` is the
+  session that launched it, and is absent for the top-level agent. Key any
+  per-session state on `${CRUSH_PARENT_SESSION_ID:-$CRUSH_SESSION_ID}`.
+- A hook can block a tool but not hide it: the sub-agent still sees the tool,
+  so give the deny a reason that tells it what to do instead.
+- A halt inside a sub-agent ends the top-level turn too.
 
 ## Language
 
@@ -77,6 +103,8 @@ the input/output contract is identical regardless of language.
 | `CRUSH_EVENT`                | Event name (e.g. `PreToolUse`)           |
 | `CRUSH_TOOL_NAME`            | Tool being called (e.g. `bash`)          |
 | `CRUSH_SESSION_ID`           | Current session ID                       |
+| `CRUSH_AGENT`                | Pre/PostToolUse: the agent making the call |
+| `CRUSH_PARENT_SESSION_ID`    | Inside a sub-agent: the launching session |
 | `CRUSH_CWD`                  | Working directory                        |
 | `CRUSH_PROJECT_DIR`          | Project root directory                   |
 | `CLAUDE_PROJECT_DIR`         | Same value, for Claude Code scripts      |
@@ -95,9 +123,12 @@ The `CRUSH_TOOL_*` variables are only set on events that carry a tool call.
   "cwd": "/home/user/project",
   "tool_name": "bash",
   "tool_input": {"command": "rm -rf /"},
-  "tool_use_id": "call_01"
+  "tool_use_id": "call_01",
+  "agent": "coder"
 }
 ```
+
+Inside a sub-agent the payload also has `parent_session_id`.
 
 ## Output
 

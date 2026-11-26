@@ -498,6 +498,26 @@ tool/prompt/resource list-changed notifications.
 Crush has preliminary support for hooks. For details, see
 [the hook guide](./docs/hooks/).
 
+### Agents
+
+Crush can delegate part of a task to a sub-agent. Drop a Markdown file with
+YAML front matter into `.crush/agents/` (or `~/.config/crush/agents/`) to
+define your own, with its own instructions and model:
+
+```markdown
+---
+description: Use for Terraform provider and HCL work.
+model: copilot/gpt-6.1-sol
+---
+
+You are a Terraform specialist.
+```
+
+The file name is the agent's name. Crush picks the agent when a task matches
+its description, or you can ask for it by name. An agent has the tools of the
+mode it is launched from (read-only in plan mode), and your hooks apply to it.
+For details, see [the agents guide](./docs/agents/).
+
 ### Sharing a workspace across clients
 
 When Crush is run against a shared backend (for example two TUIs talking to

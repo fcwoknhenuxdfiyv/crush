@@ -261,9 +261,12 @@ func (s *ConfigStore) RefetchHyperProvider(ctx context.Context) error {
 	return nil
 }
 
-// SetupAgents configures the coder and task agents on the config.
+// SetupAgents configures the built-in agents on the config, followed by
+// the agents defined in agent files.
 func (s *ConfigStore) SetupAgents() {
-	s.Config().SetupAgents()
+	cfg := s.Config()
+	cfg.SetupAgents()
+	cfg.addCustomAgents(AgentDirs(s.workingDir))
 }
 
 // Overrides returns the runtime overrides for this store.

@@ -19,9 +19,9 @@ const (
 )
 
 // fireTurnHook runs one hook for a top-level turn. Sub-agent turns (the
-// task tool, agentic_fetch, etc.) are skipped so a delegated turn does
-// not fire the user's hook N times, matching the sub-agent exclusion
-// applied to tool hooks.
+// agent tool, agentic_fetch, etc.) are skipped so a turn hook fires once
+// per user prompt, however much of the turn was delegated. Tool hooks,
+// by contrast, do run for sub-agents.
 func (a *sessionAgent) fireTurnHook(ctx context.Context, call SessionAgentCall, ev hooks.Event) {
 	if call.NonInteractive {
 		return

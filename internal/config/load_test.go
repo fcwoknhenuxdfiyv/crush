@@ -798,6 +798,23 @@ func TestConfig_IsConfigured(t *testing.T) {
 	})
 }
 
+func TestConfig_setupAgentsSessionTitleToolIsOptIn(t *testing.T) {
+	off := &Config{Options: &Options{}}
+	off.SetupAgents()
+	assert.NotContains(t, off.Agents[AgentCoder].AllowedTools, "session_title")
+	assert.NotContains(t, off.Agents[AgentPlan].AllowedTools, "session_title")
+
+	on := &Config{Options: &Options{SessionTitleTool: true}}
+	on.SetupAgents()
+	assert.Contains(t, on.Agents[AgentCoder].AllowedTools, "session_title")
+	assert.Contains(t, on.Agents[AgentPlan].AllowedTools, "session_title")
+	assert.NotContains(t, on.Agents[AgentTask].AllowedTools, "session_title", "sub-agents cannot rename the user-visible session")
+
+	disabled := &Config{Options: &Options{SessionTitleTool: true, DisabledTools: []string{"session_title"}}}
+	disabled.SetupAgents()
+	assert.NotContains(t, disabled.Agents[AgentCoder].AllowedTools, "session_title")
+}
+
 func TestConfig_setupAgentsWithNoDisabledTools(t *testing.T) {
 	cfg := &Config{
 		Options: &Options{

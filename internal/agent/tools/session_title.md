@@ -1,0 +1,1 @@
+Set this session's title to a very short label for the current focus of work (under 40 characters is ideal, 80 is the maximum), e.g. "MORPH-17751 QA hand-off" or "API coverage report". Call it when a new piece of work starts and whenever the focus changes. The title is shown in the session list and the terminal title, so it should read as a label, not a sentence.

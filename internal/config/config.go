@@ -509,6 +509,10 @@ type Options struct {
 	DisabledSkills            []string     `json:"disabled_skills,omitempty" jsonschema:"description=List of skill names to disable and hide from the agent,example=crush-config"`
 	RequestTimeout            *int         `json:"request_timeout,omitempty" jsonschema:"description=Timeout in seconds for each LLM API request. Streaming responses are aborted only after this much inactivity between tokens\\, so slow but active streams are never killed; the wait for the first token gets at least five minutes for prompt prefill. 0 disables it\\, negative values are invalid.,default=60,example=120,example=300,example=0"`
 	MaxBackgroundJobs         *int         `json:"max_background_jobs,omitempty" jsonschema:"description=How many background shell jobs may run at once. Jobs that have finished never count against it. 0 or negative restores the default.,default=50,example=10,example=200"`
+	// SessionTitleTool exposes a session_title tool so the agent can keep
+	// the session title describing the current work as the focus shifts,
+	// instead of the title being set once from the first prompt.
+	SessionTitleTool bool `json:"session_title_tool,omitempty" jsonschema:"description=Give the agent a session_title tool and ask it to keep the session title a short label for the current work\\, updating it whenever the focus changes. Off by default: the title is generated once from the first prompt.,default=false"`
 }
 
 // DefaultMaxBackgroundJobs is how many background shell jobs may run at once
@@ -1080,6 +1084,17 @@ func allToolNames() []string {
 	}
 }
 
+// optionalToolNames lists the built-in tools that exist only when an
+// option turns them on. They are appended to the tool lists so the agents
+// may use them, but never advertised when the option is off.
+func optionalToolNames(opts *Options) []string {
+	var names []string
+	if opts != nil && opts.SessionTitleTool {
+		names = append(names, "session_title")
+	}
+	return names
+}
+
 func resolveAllowedTools(allTools []string, disabledTools []string) []string {
 	if disabledTools == nil {
 		return allTools
@@ -1106,6 +1121,7 @@ func resolvePlanTools(tools []string) []string {
 		"lsp_definition",
 		"lsp_symbols",
 		"question",
+		"session_title",
 		"sourcegraph",
 		"view",
 	}
@@ -1125,7 +1141,7 @@ func filterSlice(data []string, mask []string, include bool) []string {
 }
 
 func (c *Config) SetupAgents() {
-	allowedTools := resolveAllowedTools(allToolNames(), c.Options.DisabledTools)
+	allowedTools := resolveAllowedTools(append(allToolNames(), optionalToolNames(c.Options)...), c.Options.DisabledTools)
 
 	agents := map[string]Agent{
 		AgentCoder: {

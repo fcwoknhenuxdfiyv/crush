@@ -1799,6 +1799,21 @@ func (a *sessionAgent) GenerateTitle(ctx context.Context, sessionID string, user
 		return
 	}
 
+	// The agent may rename the session itself (session_title tool) while
+	// this runs; a label it chose must not be clobbered by the generated
+	// one. Remember what the title was so a change can be detected.
+	initialTitle := ""
+	if current, err := a.sessions.Get(ctx, sessionID); err == nil {
+		initialTitle = current.Title
+	}
+	renamedMeanwhile := func(ctx context.Context) (string, bool) {
+		current, err := a.sessions.Get(ctx, sessionID)
+		if err != nil || current.Title == initialTitle {
+			return "", false
+		}
+		return current.Title, true
+	}
+
 	// Ensure the session always gets a title even if every path below
 	// fails or the context is cancelled before we finish.
 	var titleSaved bool
@@ -1806,6 +1821,9 @@ func (a *sessionAgent) GenerateTitle(ctx context.Context, sessionID string, user
 		if !titleSaved {
 			fallbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
+			if _, renamed := renamedMeanwhile(fallbackCtx); renamed {
+				return
+			}
 			if err := a.sessions.Rename(fallbackCtx, sessionID, DefaultSessionName); err != nil {
 				slog.Error("Failed to save fallback session title", "error", err)
 			}
@@ -1930,7 +1948,11 @@ func (a *sessionAgent) GenerateTitle(ctx context.Context, sessionID string, user
 	completionTokens := resp.TotalUsage.OutputTokens
 
 	// Atomically update only title and usage fields to avoid overriding other
-	// concurrent session updates.
+	// concurrent session updates. A title the agent set meanwhile wins over
+	// the generated one; the usage is still recorded.
+	if agentTitle, renamed := renamedMeanwhile(ctx); renamed {
+		title = agentTitle
+	}
 	saveErr := a.sessions.UpdateTitleAndUsage(ctx, sessionID, title, promptTokens, completionTokens, cost)
 	if saveErr != nil {
 		slog.Error("Failed to save session title and usage", "error", saveErr)

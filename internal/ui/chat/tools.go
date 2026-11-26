@@ -1835,6 +1835,8 @@ func prettifyToolName(name string) string {
 		return "List"
 	case tools.SourcegraphToolName:
 		return "Sourcegraph"
+	case tools.SessionTitleToolName:
+		return "Session Title"
 	case tools.TodosToolName:
 		return "To-Do"
 	case tools.ViewToolName:

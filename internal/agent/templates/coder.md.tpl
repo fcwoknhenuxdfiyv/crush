@@ -387,6 +387,12 @@ Diagnostics (lint/typecheck) included in tool output.
 - Ignore issues in files you didn't touch (unless user asks)
 </lsp>
 {{end}}
+{{- if and .Config.Options .Config.Options.SessionTitleTool}}
+
+<session_title>
+Keep the session title current: call the `session_title` tool with a label of under 40 characters (for example `MORPH-17751 QA hand-off`, `API coverage report`) when a piece of work starts and whenever the focus changes. The title is shown in the session list and the terminal title, so it should read as a label, not a sentence. Do not announce the rename to the user.
+</session_title>
+{{end}}
 {{- if .AvailSkillXML}}
 
 {{.AvailSkillXML}}

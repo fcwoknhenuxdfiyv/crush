@@ -661,6 +661,11 @@
             10,
             200
           ]
+        },
+        "session_title_tool": {
+          "type": "boolean",
+          "description": "Give the agent a session_title tool and ask it to keep the session title a short label for the current work, updating it whenever the focus changes. Off by default: the title is generated once from the first prompt.",
+          "default": false
         }
       },
       "additionalProperties": false,

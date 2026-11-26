@@ -28,12 +28,26 @@ type AgentToolMessageItem struct {
 	*baseToolMessageItem
 
 	nestedTools []ToolMessageItem
+	// modelName is the model the agent runs on, shown next to its
+	// animation. Empty until the agent's first message reports it.
+	modelName string
 }
 
 var (
 	_ ToolMessageItem     = (*AgentToolMessageItem)(nil)
 	_ NestedToolContainer = (*AgentToolMessageItem)(nil)
 )
+
+// SetModelName records the model the agent runs on, as reported by the
+// messages of its session.
+func (a *AgentToolMessageItem) SetModelName(name string) {
+	if name == "" || name == a.modelName {
+		return
+	}
+	a.modelName = name
+	a.clearCache()
+	a.Bump()
+}
 
 // NewAgentToolMessageItem creates a new [AgentToolMessageItem].
 func NewAgentToolMessageItem(
@@ -141,7 +155,7 @@ type AgentToolRenderContext struct {
 func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts *ToolRenderOpts) string {
 	cappedWidth := cappedMessageWidth(width)
 	if !opts.ToolCall.Finished && !opts.IsCanceled() && len(r.agent.nestedTools) == 0 {
-		return pendingTool(sty, "Agent", opts.Anim, opts.Compact)
+		return pendingTool(sty, agentAnimLabel(opts.ToolCall.Input, false, r.agent.modelName), opts.Anim, opts.Compact)
 	}
 
 	var params agent.AgentParams
@@ -159,11 +173,7 @@ func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts 
 
 	// Build the task tag and prompt. An agent defined by an agent file
 	// is tagged with its name, the built-in task agent with "Task".
-	agentName := strings.TrimSpace(params.Agent)
-	if agentName == "" || agentName == config.AgentTask {
-		agentName = "Task"
-	}
-	taskTag := sty.Tool.AgentTaskTag.Render(agentName)
+	taskTag := sty.Tool.AgentTaskTag.Render(agentDisplayName(params.Agent))
 	taskTagWidth := lipgloss.Width(taskTag)
 
 	// Calculate remaining width for prompt.
@@ -195,9 +205,12 @@ func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts 
 	var parts []string
 	parts = append(parts, roundedTree(childTools, taskTagWidth-5).String())
 
-	// Show animation if still running.
+	// Show animation if still running, labelled with the agent so it is
+	// clear which one is working when the header has scrolled away or
+	// several agents run at once.
 	if !opts.HasResult() && !opts.IsCanceled() {
-		parts = append(parts, "", opts.Anim.Render())
+		label := sty.Tool.NameNormal.Render(agentAnimLabel(opts.ToolCall.Input, opts.ToolCall.Finished, r.agent.modelName))
+		parts = append(parts, "", label+" "+opts.Anim.Render())
 	}
 
 	result := lipgloss.JoinVertical(lipgloss.Left, parts...)
@@ -209,6 +222,33 @@ func (r *AgentToolRenderContext) RenderTool(sty *styles.Styles, width int, opts 
 	}
 
 	return result
+}
+
+// agentDisplayName returns the name shown for the agent a tool call
+// launches: the agent file's name, or "Task" for the built-in agent.
+func agentDisplayName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || name == config.AgentTask {
+		return "Task"
+	}
+	return name
+}
+
+// agentAnimLabel returns the text shown next to the agent animation:
+// "Agent - <name> (<model>)". The input may still be streaming; until
+// the agent name has arrived, or the input is complete and names none,
+// which agent will run is not known and the label is just "Agent". The
+// model is left out until the agent has reported it.
+func agentAnimLabel(input string, complete bool, modelName string) string {
+	name, _ := partialJSONFields(input)["agent"].(string)
+	if strings.TrimSpace(name) == "" && !complete {
+		return "Agent"
+	}
+	label := "Agent - " + agentDisplayName(name)
+	if modelName != "" {
+		label += " (" + modelName + ")"
+	}
+	return label
 }
 
 // -----------------------------------------------------------------------------

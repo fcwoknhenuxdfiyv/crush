@@ -1797,6 +1797,7 @@ func (m *UI) loadNestedToolCalls(items []chat.MessageItem) {
 		nestedMsgPtrs := make([]*message.Message, len(nestedMsgs))
 		for i := range nestedMsgs {
 			nestedMsgPtrs[i] = &nestedMsgs[i]
+			m.setAgentModelName(item, nestedMsgs[i])
 		}
 		nestedToolResultMap := chat.BuildToolResultMap(nestedMsgPtrs)
 
@@ -2034,14 +2035,24 @@ func (m *UI) updateSessionMessage(msg message.Message) tea.Cmd {
 	return tea.Sequence(cmds...)
 }
 
+// setAgentModelName tells an agent tool item which model its agent runs
+// on, taken from a message of the agent's own session. Items that are
+// not agent tools, and messages that carry no model, are ignored.
+func (m *UI) setAgentModelName(item any, msg message.Message) {
+	agentItem, ok := item.(*chat.AgentToolMessageItem)
+	if !ok || msg.Role != message.Assistant || msg.Model == "" {
+		return
+	}
+	name := msg.Model
+	if model := m.com.Config().GetModel(msg.Provider, msg.Model); model != nil && model.Name != "" {
+		name = model.Name
+	}
+	agentItem.SetModelName(name)
+}
+
 // handleChildSessionMessage handles messages from child sessions (agent tools).
 func (m *UI) handleChildSessionMessage(event pubsub.Event[message.Message]) tea.Cmd {
 	var cmds []tea.Cmd
-
-	// Only process messages with tool calls or results.
-	if len(event.Payload.ToolCalls()) == 0 && len(event.Payload.ToolResults()) == 0 {
-		return nil
-	}
 
 	// Check if this is an agent tool session and parse it.
 	childSessionID := event.Payload.SessionID
@@ -2073,6 +2084,15 @@ func (m *UI) handleChildSessionMessage(event pubsub.Event[message.Message]) tea.
 	}
 
 	if agentItem == nil {
+		return nil
+	}
+
+	// The agent's first message arrives before any tool call and already
+	// says which model it runs on.
+	m.setAgentModelName(agentItem, event.Payload)
+
+	// Beyond that, only messages with tool calls or results matter.
+	if len(event.Payload.ToolCalls()) == 0 && len(event.Payload.ToolResults()) == 0 {
 		return nil
 	}
 

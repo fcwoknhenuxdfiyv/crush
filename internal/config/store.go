@@ -142,11 +142,11 @@ type ConfigStore struct {
 	authSignalMu sync.Mutex
 	authSignals  map[string]chan struct{}
 
-	// copilotPricingBackfilled records that RefetchCopilotModels has
-	// already tried once to price an unpriced Copilot catalog, so an
-	// unreachable models.dev costs one fetch per process rather than one
-	// per model switch.
-	copilotPricingBackfilled atomic.Bool
+	// copilotCatalogBackfilled records that RefetchCopilotModels has
+	// already tried once to complete a Copilot catalog that lacks prices
+	// or endpoints, so an unreachable models.dev or Copilot API costs one
+	// fetch per process rather than one per model switch.
+	copilotCatalogBackfilled atomic.Bool
 }
 
 // Config returns the pure-data config struct (read-only after load).
@@ -873,7 +873,8 @@ var fetchCopilotPricing = modelsdev.Fetch
 // The Copilot listing carries no prices, so the rates models.dev
 // publishes for it are fetched alongside and filled in before the
 // catalog is stored. Pricing is best effort too: an unpriced catalog is
-// still worth keeping for its reasoning levels.
+// still worth keeping for its reasoning levels and for the endpoints
+// that serve each model.
 func (s *ConfigStore) refetchCopilotModels(ctx context.Context, scope Scope, overlay bool) {
 	const providerID = string(catwalk.InferenceProviderCopilot)
 	pc, ok := s.Config().Providers.Get(providerID)
@@ -892,11 +893,12 @@ func (s *ConfigStore) refetchCopilotModels(ctx context.Context, scope Scope, ove
 			pc = refreshed
 		}
 	}
-	models, err := fetchCopilotModels(ctx, pc.OAuthToken)
+	catalog, err := fetchCopilotModels(ctx, pc.OAuthToken)
 	if err != nil {
 		slog.Warn("Failed to fetch Copilot model catalog after auth", "error", err)
 		return
 	}
+	models := catalog.Models
 	if prices, err := fetchCopilotPricing(ctx, copilotPricingProvider); err != nil {
 		slog.Warn("Failed to fetch Copilot pricing from models.dev", "error", err)
 	} else {
@@ -908,12 +910,14 @@ func (s *ConfigStore) refetchCopilotModels(ctx context.Context, scope Scope, ove
 			return nil
 		}
 		p.CopilotModels = models
+		p.CopilotEndpoints = catalog.Endpoints
 		if overlay {
 			p.Models = copilot.MergeModels(p.Models, models)
 		}
 		c.Providers.Set(providerID, p)
 		return map[string]any{
-			"providers.copilot.copilot_models": models,
+			"providers.copilot.copilot_models":    models,
+			"providers.copilot.copilot_endpoints": catalog.Endpoints,
 		}
 	}); err != nil {
 		slog.Warn("Failed to persist Copilot model catalog", "error", err)
@@ -921,14 +925,15 @@ func (s *ConfigStore) refetchCopilotModels(ctx context.Context, scope Scope, ove
 }
 
 // RefetchCopilotModels fills in the live Copilot catalog when the
-// provider is signed in but has none — because the fetch at login time
-// failed, or the credentials predate the catalog — or has one that
-// carries no prices, because it predates pricing or models.dev was
-// unreachable when it was fetched. A no-op once the catalog is priced,
-// so callers can invoke it freely on model updates: an existing catalog
-// is refreshed at startup instead, when Catwalk delivers a new one (see
-// Load). The pricing backfill is attempted once per process so an
-// unreachable models.dev does not cost a fetch on every model switch.
+// provider is signed in but has none, because the fetch at login time
+// failed or the credentials predate the catalog, or has an incomplete
+// one: no prices, because it predates pricing or models.dev was
+// unreachable when it was fetched, no endpoints, because it predates
+// them, or no entry for a model in use, because Copilot added the model
+// since. A no-op once the catalog is complete, so callers can invoke it
+// freely on model updates: an existing catalog is refreshed at startup
+// instead (see Load). Completing a catalog is attempted once per process
+// so an unreachable service does not cost a fetch on every model switch.
 func (s *ConfigStore) RefetchCopilotModels(ctx context.Context) {
 	cfg := s.Config()
 	pc, ok := cfg.Providers.Get(string(catwalk.InferenceProviderCopilot))
@@ -936,12 +941,47 @@ func (s *ConfigStore) RefetchCopilotModels(ctx context.Context) {
 		return
 	}
 	if len(pc.CopilotModels) > 0 {
-		if anyPriced(pc.CopilotModels) || s.copilotPricingBackfilled.Load() {
+		if copilotCatalogComplete(cfg, pc) || s.copilotCatalogBackfilled.Load() {
 			return
 		}
-		s.copilotPricingBackfilled.Store(true)
+		s.copilotCatalogBackfilled.Store(true)
 	}
 	s.refetchCopilotModels(ctx, ScopeGlobal, true)
+}
+
+// copilotCatalogComplete reports whether the stored Copilot catalog has
+// prices, the endpoints that serve each model, and an entry for every
+// Copilot model in use. A model missing from it was added to Copilot
+// after the catalog was stored, and cannot be routed until it is
+// refetched.
+func copilotCatalogComplete(cfg *Config, pc ProviderConfig) bool {
+	if !anyPriced(pc.CopilotModels) || len(pc.CopilotEndpoints) == 0 {
+		return false
+	}
+	for _, modelID := range cfg.copilotModelsInUse() {
+		if _, ok := pc.CopilotEndpoints[modelID]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// copilotModelsInUse returns the Copilot models selected for the model
+// slots or pinned by agent files.
+func (c *Config) copilotModelsInUse() []string {
+	const providerID = string(catwalk.InferenceProviderCopilot)
+	var ids []string
+	for _, m := range c.Models {
+		if m.Provider == providerID {
+			ids = append(ids, m.Model)
+		}
+	}
+	for _, a := range c.Agents {
+		if a.SelectedModel != nil && a.SelectedModel.Provider == providerID {
+			ids = append(ids, a.SelectedModel.Model)
+		}
+	}
+	return ids
 }
 
 // anyPriced reports whether any model in the catalog carries a price.

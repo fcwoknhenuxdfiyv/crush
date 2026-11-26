@@ -15,8 +15,13 @@ import (
 	"github.com/charmbracelet/crush/internal/env"
 	"github.com/charmbracelet/crush/internal/modelsdev"
 	"github.com/charmbracelet/crush/internal/oauth"
+	"github.com/charmbracelet/crush/internal/oauth/copilot"
 	"github.com/stretchr/testify/require"
 )
+
+// stubCopilotEndpoints is what the stubbed catalog fetch reports for
+// every model it returns.
+var stubCopilotEndpoints = []string{"/responses"}
 
 // stubCopilotModels replaces the Copilot catalog fetch with one that
 // returns the given models and counts how often it ran. Each call hands
@@ -27,9 +32,13 @@ func stubCopilotModels(t *testing.T, models []catwalk.Model) *int {
 
 	originalFetch := fetchCopilotModels
 	calls := 0
-	fetchCopilotModels = func(context.Context, *oauth.Token) ([]catwalk.Model, error) {
+	fetchCopilotModels = func(context.Context, *oauth.Token) (copilot.Catalog, error) {
 		calls++
-		return slices.Clone(models), nil
+		endpoints := make(map[string][]string, len(models))
+		for _, m := range models {
+			endpoints[m.ID] = stubCopilotEndpoints
+		}
+		return copilot.Catalog{Models: slices.Clone(models), Endpoints: endpoints}, nil
 	}
 	t.Cleanup(func() { fetchCopilotModels = originalFetch })
 	return &calls
@@ -146,6 +155,13 @@ func TestSetProviderAPIKeyCopilotFetchesCatalog(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(disk), "copilot_models", "the fetched catalog is persisted")
 	require.Contains(t, string(disk), `"cost_per_1m_in":2.5`, "the prices are persisted with the catalog")
+
+	// The endpoints decide which API each model is called through, so a
+	// model Crush has never heard of works as soon as Copilot lists it.
+	require.Contains(t, string(disk), "copilot_endpoints", "the endpoints are persisted with the catalog")
+	require.Equal(t, stubCopilotEndpoints, pc.CopilotEndpoints["gpt-5.4"])
+	require.True(t, store.Config().CopilotNeedsResponsesAPI("gpt-5.4"))
+	require.False(t, store.Config().CopilotNeedsResponsesAPI("gpt-4.1"), "a model the listing does not know stays on Chat Completions")
 }
 
 // TestRefetchCopilotModelsKeepsUnpricedCatalog proves an unreachable
@@ -203,6 +219,9 @@ func TestRefetchCopilotModelsBackfillsPricing(t *testing.T) {
 			OAuthToken:    &oauth.Token{AccessToken: "copilot-at", ExpiresAt: time.Now().Add(time.Hour).Unix()},
 			Models:        []catwalk.Model{{ID: "gpt-5.4", Name: "GPT-5.4"}},
 			CopilotModels: catalog,
+			// These cases are about pricing, so the catalog already
+			// has its endpoints.
+			CopilotEndpoints: map[string][]string{"gpt-5.4": stubCopilotEndpoints},
 		})
 		return &ConfigStore{
 			config:         &Config{Providers: providers},
@@ -256,6 +275,45 @@ func TestRefetchCopilotModelsBackfillsPricing(t *testing.T) {
 
 		require.Zero(t, *modelCalls)
 		require.Zero(t, *priceCalls)
+	})
+
+	t.Run("a priced catalog without endpoints is completed once", func(t *testing.T) {
+		priced := []catwalk.Model{{ID: "gpt-5.4", Name: "GPT-5.4", CostPer1MIn: 2.5, CostPer1MOut: 15}}
+		store := newStore(t, priced)
+		// A catalog stored before endpoints existed.
+		pc, _ := store.Config().Providers.Get("copilot")
+		pc.CopilotEndpoints = nil
+		store.Config().Providers.Set("copilot", pc)
+		require.False(t, store.Config().CopilotNeedsResponsesAPI("gpt-5.4"))
+
+		modelCalls := stubCopilotModels(t, priced)
+		stubCopilotPricing(t, map[string]modelsdev.Cost{"gpt-5.4": {Input: 2.5, Output: 15}}, nil)
+
+		store.RefetchCopilotModels(t.Context())
+		store.RefetchCopilotModels(t.Context())
+
+		require.Equal(t, 1, *modelCalls)
+		require.True(t, store.Config().CopilotNeedsResponsesAPI("gpt-5.4"), "the model is now routed to the Responses API")
+	})
+
+	t.Run("a model in use that the catalog does not know triggers a refetch", func(t *testing.T) {
+		priced := []catwalk.Model{{ID: "gpt-5.4", Name: "GPT-5.4", CostPer1MIn: 2.5, CostPer1MOut: 15}}
+		store := newStore(t, priced)
+		// Copilot has started offering a model since the catalog was
+		// stored, and an agent file pins it.
+		store.Config().Agents = map[string]Agent{
+			"builder": {ID: "builder", Path: "/agents/builder.md", SelectedModel: &SelectedModel{Provider: "copilot", Model: "gpt-new"}},
+		}
+		latest := append(slices.Clone(priced), catwalk.Model{ID: "gpt-new", Name: "GPT New"})
+		modelCalls := stubCopilotModels(t, latest)
+		stubCopilotPricing(t, map[string]modelsdev.Cost{"gpt-5.4": {Input: 2.5, Output: 15}}, nil)
+
+		require.False(t, store.Config().CopilotNeedsResponsesAPI("gpt-new"))
+		store.RefetchCopilotModels(t.Context())
+		store.RefetchCopilotModels(t.Context())
+
+		require.Equal(t, 1, *modelCalls)
+		require.True(t, store.Config().CopilotNeedsResponsesAPI("gpt-new"))
 	})
 
 	t.Run("a missing catalog is fetched and priced", func(t *testing.T) {

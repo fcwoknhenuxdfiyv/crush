@@ -24,6 +24,7 @@ func TestModels(t *testing.T) {
 					"id": "gpt-5.4",
 					"name": "GPT-5.4",
 					"model_picker_enabled": true,
+					"supported_endpoints": ["/responses", "ws:/responses"],
 					"capabilities": {
 						"type": "chat",
 						"limits": {"max_context_window_tokens": 400000, "max_output_tokens": 128000},
@@ -34,6 +35,7 @@ func TestModels(t *testing.T) {
 					"id": "claude-haiku-4.5",
 					"name": "Claude Haiku 4.5",
 					"model_picker_enabled": true,
+					"supported_endpoints": ["/chat/completions", "/v1/messages"],
 					"capabilities": {
 						"type": "chat",
 						"limits": {"max_context_window_tokens": 200000, "max_output_tokens": 64000},
@@ -44,6 +46,7 @@ func TestModels(t *testing.T) {
 					"id": "gpt-4o-mini",
 					"name": "GPT-4o mini",
 					"model_picker_enabled": false,
+					"supported_endpoints": ["/chat/completions"],
 					"capabilities": {"type": "chat", "supports": {}}
 				},
 				{
@@ -62,8 +65,9 @@ func TestModels(t *testing.T) {
 	modelsEndpoint = server.URL
 	t.Cleanup(func() { modelsEndpoint = orig })
 
-	models, err := Models(context.Background(), &oauth.Token{AccessToken: "at-models"})
+	catalog, err := Models(context.Background(), &oauth.Token{AccessToken: "at-models"})
 	require.NoError(t, err)
+	models := catalog.Models
 
 	// The hidden snapshot and the embedding model are dropped; the other
 	// two survive in order.
@@ -82,6 +86,24 @@ func TestModels(t *testing.T) {
 	require.Empty(t, models[1].ReasoningLevels)
 	require.Empty(t, models[1].DefaultReasoningEffort)
 	require.True(t, models[1].SupportsImages)
+
+	// The endpoints are kept for the models that survive, so the caller
+	// can tell which API serves each one.
+	require.Equal(t, map[string][]string{
+		"gpt-5.4":          {"/responses", "ws:/responses"},
+		"claude-haiku-4.5": {"/chat/completions", "/v1/messages"},
+	}, catalog.Endpoints)
+}
+
+func TestNeedsResponsesAPI(t *testing.T) {
+	t.Parallel()
+
+	require.True(t, NeedsResponsesAPI([]string{"/responses", "ws:/responses"}))
+	require.True(t, NeedsResponsesAPI([]string{"/responses"}))
+	require.False(t, NeedsResponsesAPI([]string{"/chat/completions", "/responses"}), "a model that takes both stays on Chat Completions")
+	require.False(t, NeedsResponsesAPI([]string{"/v1/messages", "/chat/completions"}))
+	require.False(t, NeedsResponsesAPI([]string{"ws:/responses"}), "the websocket variant alone is not the HTTP endpoint")
+	require.False(t, NeedsResponsesAPI(nil), "unknown endpoints stay on Chat Completions")
 }
 
 func TestModels_Errors(t *testing.T) {

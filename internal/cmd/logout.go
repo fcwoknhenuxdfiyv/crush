@@ -145,6 +145,7 @@ func logoutCopilot(c *client.Client, wsID string) error {
 		c.RemoveConfigField(ctx, wsID, config.ScopeGlobal, "providers.copilot.api_key"),
 		c.RemoveConfigField(ctx, wsID, config.ScopeGlobal, "providers.copilot.oauth"),
 		c.RemoveConfigField(ctx, wsID, config.ScopeGlobal, "providers.copilot.copilot_models"),
+		c.RemoveConfigField(ctx, wsID, config.ScopeGlobal, "providers.copilot.copilot_endpoints"),
 	); err != nil {
 		return err
 	}

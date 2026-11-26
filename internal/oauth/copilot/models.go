@@ -54,23 +54,48 @@ type modelInfo struct {
 	// the rest are legacy or internal entries.
 	ModelPickerEnabled bool               `json:"model_picker_enabled"`
 	Capabilities       *modelCapabilities `json:"capabilities"`
+	// SupportedEndpoints lists the API paths that serve the model, such
+	// as "/chat/completions" or "/responses".
+	SupportedEndpoints []string `json:"supported_endpoints"`
 }
 
 type modelsResponse struct {
 	Models []modelInfo `json:"data"`
 }
 
+// Endpoints the Copilot listing names in supported_endpoints.
+const (
+	endpointChatCompletions = "/chat/completions"
+	endpointResponses       = "/responses"
+)
+
+// Catalog is the model catalog the Copilot plan grants.
+type Catalog struct {
+	Models []catwalk.Model
+	// Endpoints maps a model ID to the API paths that serve it. Models
+	// the listing gives no endpoints for are absent.
+	Endpoints map[string][]string
+}
+
+// NeedsResponsesAPI reports whether a model served by the given endpoints
+// can only be reached through the Responses API. A model that also takes
+// Chat Completions, or whose endpoints are unknown, stays on Chat
+// Completions.
+func NeedsResponsesAPI(endpoints []string) bool {
+	return slices.Contains(endpoints, endpointResponses) && !slices.Contains(endpoints, endpointChatCompletions)
+}
+
 // Models fetches the model catalog the Copilot plan grants. Only chat
 // models the picker exposes are returned: the listing also carries
 // embedding models and retired snapshots.
-func Models(ctx context.Context, token *oauth.Token) ([]catwalk.Model, error) {
+func Models(ctx context.Context, token *oauth.Token) (Catalog, error) {
 	if token == nil {
-		return nil, fmt.Errorf("an OAuth token is required to list Copilot models")
+		return Catalog{}, fmt.Errorf("an OAuth token is required to list Copilot models")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsEndpoint, nil)
 	if err != nil {
-		return nil, err
+		return Catalog{}, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
@@ -81,16 +106,16 @@ func Models(ctx context.Context, token *oauth.Token) ([]catwalk.Model, error) {
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch Copilot model catalog: %w", err)
+		return Catalog{}, fmt.Errorf("fetch Copilot model catalog: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("read Copilot model catalog: %w", err)
+		return Catalog{}, fmt.Errorf("read Copilot model catalog: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, &oauth.TokenExchangeError{
+		return Catalog{}, &oauth.TokenExchangeError{
 			StatusCode: resp.StatusCode,
 			Body:       string(body),
 		}
@@ -98,10 +123,13 @@ func Models(ctx context.Context, token *oauth.Token) ([]catwalk.Model, error) {
 
 	var mr modelsResponse
 	if err := json.Unmarshal(body, &mr); err != nil {
-		return nil, fmt.Errorf("decode Copilot model catalog: %w", err)
+		return Catalog{}, fmt.Errorf("decode Copilot model catalog: %w", err)
 	}
 
-	models := make([]catwalk.Model, 0, len(mr.Models))
+	catalog := Catalog{
+		Models:    make([]catwalk.Model, 0, len(mr.Models)),
+		Endpoints: make(map[string][]string, len(mr.Models)),
+	}
 	for _, m := range mr.Models {
 		if m.ID == "" || !m.ModelPickerEnabled || m.Capabilities == nil || m.Capabilities.Type != "chat" {
 			continue
@@ -128,7 +156,7 @@ func Models(ctx context.Context, token *oauth.Token) ([]catwalk.Model, error) {
 		if name == "" {
 			name = m.ID
 		}
-		models = append(models, catwalk.Model{
+		catalog.Models = append(catalog.Models, catwalk.Model{
 			ID:                     m.ID,
 			Name:                   name,
 			ContextWindow:          contextWindow,
@@ -138,11 +166,14 @@ func Models(ctx context.Context, token *oauth.Token) ([]catwalk.Model, error) {
 			DefaultReasoningEffort: defaultEffort,
 			SupportsImages:         supportsImages,
 		})
+		if len(m.SupportedEndpoints) > 0 {
+			catalog.Endpoints[m.ID] = m.SupportedEndpoints
+		}
 	}
-	if len(models) == 0 {
-		return nil, fmt.Errorf("the Copilot model catalog was empty")
+	if len(catalog.Models) == 0 {
+		return Catalog{}, fmt.Errorf("the Copilot model catalog was empty")
 	}
-	return models, nil
+	return catalog, nil
 }
 
 // MergeModels overlays the live Copilot catalog onto the Catwalk one.

@@ -135,6 +135,15 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 		store.refetchCopilotModels(fetchCtx, ScopeGlobal, false)
 		cancel()
 		cfg = store.Config()
+	} else if pc, ok := cfg.Providers.Get(string(catwalk.InferenceProviderCopilot)); ok && pc.OAuthToken != nil && len(pc.CopilotEndpoints) == 0 {
+		// Without the endpoints, models only the Responses API serves
+		// cannot be called at all, so a catalog that predates them is
+		// refetched before the first request rather than on a later
+		// model update.
+		fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		store.refetchCopilotModels(fetchCtx, ScopeGlobal, false)
+		cancel()
+		cfg = store.Config()
 	}
 
 	env := env.New()

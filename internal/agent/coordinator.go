@@ -70,27 +70,6 @@ var (
 	errModelNotFound              = errors.New("model not found in provider config")
 )
 
-// Copilot models that use the Responses API instead of Chat Completions.
-var copilotResponsesModels = map[string]bool{
-	"gpt-5.2":       true,
-	"gpt-5.2-codex": true,
-	"gpt-5.3-codex": true,
-	"gpt-5.4":       true,
-	"gpt-5.4-mini":  true,
-	"gpt-5.5":       true,
-	"gpt-5-mini":    true,
-	"gpt-5.6-luna":  true,
-	"gpt-5.6-terra": true,
-	"gpt-5.6-sol":   true,
-	"gpt-6-astra":   true,
-	"gpt-6-luna":    true,
-	"gpt-6-sol":     true,
-	"gpt-6.1-sol":   true,
-	"grok-4.5":      true,
-	"grok-4.6":      true,
-	"grok-4.7":      true,
-}
-
 // OpenCode models that use the Anthropic Messages API instead of Chat
 // Completions. Which endpoint serves each model differs per provider, see
 // https://opencode.ai/docs/zen and https://opencode.ai/docs/go.
@@ -1185,8 +1164,11 @@ func (c *coordinator) buildOpenaiCompatProvider(baseURL, apiKey string, headers 
 		opts = append(
 			opts,
 			openaicompat.WithUseResponsesAPI(),
+			// Which endpoint serves a model comes from the catalog the
+			// Copilot API reports, read live so a refreshed catalog
+			// applies without rebuilding the provider.
 			openaicompat.WithResponsesAPIFunc(func(modelID string) bool {
-				return copilotResponsesModels[modelID]
+				return c.cfg.Config().CopilotNeedsResponsesAPI(modelID)
 			}),
 		)
 		httpClient = copilot.NewClient(isSubAgent, c.cfg.Config().Options.Debug)

@@ -167,6 +167,20 @@ type ProviderConfig struct {
 	// reasoning levels each model honors come from the API rather than
 	// from Catwalk.
 	CopilotModels []catwalk.Model `json:"copilot_models,omitempty" jsonschema:"-"`
+
+	// CopilotEndpoints maps each Copilot model to the API paths that
+	// serve it, as reported by the Copilot API. It decides which models
+	// are called through the Responses API, so new models work without a
+	// Crush release.
+	CopilotEndpoints map[string][]string `json:"copilot_endpoints,omitempty" jsonschema:"-"`
+}
+
+// CopilotNeedsResponsesAPI reports whether the Copilot API only serves
+// the model through the Responses API. Models the stored catalog does not
+// know are called through Chat Completions.
+func (c *Config) CopilotNeedsResponsesAPI(modelID string) bool {
+	pc, ok := c.Providers.Get(string(catwalk.InferenceProviderCopilot))
+	return ok && copilot.NeedsResponsesAPI(pc.CopilotEndpoints[modelID])
 }
 
 // ToProvider converts the [ProviderConfig] to a [catwalk.Provider].

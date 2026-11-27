@@ -23,7 +23,8 @@ func (m *UI) selectedLargeModel() *workspace.AgentModel {
 }
 
 // landingView renders the landing page view showing the current working
-// directory, model information, and LSP/MCP status in a two-column layout.
+// directory, model information, and the LSP, MCP, skill and agent status
+// side by side.
 func (m *UI) landingView() string {
 	t := m.com.Styles
 	width := m.layout.main.Dx()
@@ -42,13 +43,14 @@ func (m *UI) landingView() string {
 		layout.Fill(1),
 	).Split(m.layout.main).Assign(new(image.Rectangle), &remainingHeightArea)
 
-	mcpLspSectionWidth := min(30, (width-2)/3)
+	mcpLspSectionWidth := min(30, (width-3)/4)
 
 	lspSection := m.lspInfo(mcpLspSectionWidth, max(1, remainingHeightArea.Dy()), false)
 	mcpSection := m.mcpInfo(mcpLspSectionWidth, max(1, remainingHeightArea.Dy()), false)
 	skillsSection := m.skillsInfo(mcpLspSectionWidth, max(1, remainingHeightArea.Dy()), false)
+	agentsSection := m.agentsInfo(mcpLspSectionWidth, max(1, remainingHeightArea.Dy()), false)
 
-	content := lipgloss.JoinHorizontal(lipgloss.Left, lspSection, " ", mcpSection, " ", skillsSection)
+	content := lipgloss.JoinHorizontal(lipgloss.Left, lspSection, " ", mcpSection, " ", skillsSection, " ", agentsSection)
 
 	return lipgloss.NewStyle().
 		Width(width).

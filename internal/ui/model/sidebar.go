@@ -115,9 +115,9 @@ func (m *UI) updateSidebarScrollState() {
 		"",
 		mcpSection,
 		"",
-		skillsSection,
-		"",
 		agentsSection,
+		"",
+		skillsSection,
 	)
 
 	totalLines := strings.Count(content, "\n") + 1

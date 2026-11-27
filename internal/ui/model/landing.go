@@ -50,7 +50,7 @@ func (m *UI) landingView() string {
 	skillsSection := m.skillsInfo(mcpLspSectionWidth, max(1, remainingHeightArea.Dy()), false)
 	agentsSection := m.agentsInfo(mcpLspSectionWidth, max(1, remainingHeightArea.Dy()), false)
 
-	content := lipgloss.JoinHorizontal(lipgloss.Left, lspSection, " ", mcpSection, " ", skillsSection, " ", agentsSection)
+	content := lipgloss.JoinHorizontal(lipgloss.Left, lspSection, " ", mcpSection, " ", agentsSection, " ", skillsSection)
 
 	return lipgloss.NewStyle().
 		Width(width).
